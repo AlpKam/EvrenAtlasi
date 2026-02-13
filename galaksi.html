@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Evren Atlası</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@300;500;700&display=swap');
+        
+        body { margin: 0; overflow: hidden; background-color: #000; color: white; font-family: 'Exo 2', sans-serif; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        
+        .glass-panel {
+            background: rgba(8, 10, 20, 0.75);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 24px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
+        }
+        
+        /* Modern Scrollbar */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(100, 149, 237, 0.5); border-radius: 4px; }
+        
+        .loading-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; z-index: 100; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; transition: opacity 1s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        
+        .nav-btn {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .nav-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.5);
+        }
+        .nav-btn.active {
+            background: rgba(59, 130, 246, 0.8);
+            border-color: #60A5FA;
+        }
+
+        /* Atomik Loader */
+        .atom-loader {
+            position: relative; width: 64px; height: 64px;
+        }
+        .atom-loader div {
+            position: absolute; width: 100%; height: 100%; border-radius: 50%;
+            border: 2px solid transparent; border-top-color: #3B82F6;
+            animation: spin 1.5s cubic-bezier(0.68, -0.55, 0.27, 1.55) infinite;
+        }
+        .atom-loader div:nth-child(2) { border-top-color: #8B5CF6; animation-delay: 0.1s; width: 80%; height: 80%; top: 10%; left: 10%; }
+        .atom-loader div:nth-child(3) { border-top-color: #EC4899; animation-delay: 0.2s; width: 60%; height: 60%; top: 20%; left: 20%; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+    </style>
+    <!-- Three.js & Plugins -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/simplex-noise/2.4.0/simplex-noise.min.js"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loading" class="loading-overlay">
+        <div class="atom-loader"><div></div><div></div><div></div></div>
+        <p class="mt-6 text-blue-300 text-lg tracking-widest font-light uppercase">Evren Yükleniyor</p>
+    </div>
+
+    <!-- UI Layer -->
+    <div class="absolute top-0 left-0 w-full h-full pointer-events-none z-10 overflow-hidden">
+        
+        <!-- Top Left: Header -->
+        <div class="absolute top-6 left-6 pointer-events-auto animate-[fadeIn_1s_ease-out]">
+            <h1 class="text-3xl md:text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-600 drop-shadow-[0_0_10px_rgba(59,130,246,0.5)]">
+                EVREN ATLASI
+            </h1>
+            <p class="text-blue-200/60 text-sm mt-2 font-light tracking-wide max-w-xs">
+                Keşfetmek için bir gezegene veya galaksiye tıklayın. Kamerayı döndürmek için sürükleyin.
+            </p>
+        </div>
+
+        <!-- Bottom Center: Navigation Dock -->
+        <div class="absolute bottom-6 left-1/2 -translate-x-1/2 w-[95%] md:w-auto max-w-4xl pointer-events-auto">
+            <div class="glass-panel p-3 flex gap-3 overflow-x-auto scrollbar-hide snap-x items-center px-4 md:justify-center">
+                <!-- Buttons injected by JS -->
+                <div id="nav-buttons" class="flex gap-2"></div>
+            </div>
+        </div>
+
+        <!-- Right Side: Info Panel (Desktop) -->
+        <div id="info-panel" class="absolute right-6 top-24 w-96 max-h-[70vh] glass-panel p-0 transform translate-x-[150%] transition-transform duration-500 ease-out pointer-events-auto flex flex-col hidden md:flex">
+            <!-- Header Image Area (Procedural gradient) -->
+            <div id="panel-header-bg" class="h-32 w-full bg-gradient-to-br from-blue-900 to-black relative rounded-t-3xl overflow-hidden shrink-0">
+                <div class="absolute inset-0 bg-black/20"></div>
+                <button id="close-panel" class="absolute top-4 right-4 w-8 h-8 flex items-center justify-center bg-black/40 hover:bg-red-500/80 rounded-full text-white transition-colors backdrop-blur-sm z-50 cursor-pointer border border-white/10">
+                    <i class="fas fa-times text-sm"></i>
+                </button>
+                <div class="absolute bottom-4 left-6">
+                    <span id="planet-type" class="text-xs font-bold bg-blue-500/20 border border-blue-400/30 text-blue-200 px-2 py-0.5 rounded uppercase tracking-wider mb-1 inline-block">Tür</span>
+                    <h2 id="planet-name" class="text-3xl font-bold text-white drop-shadow-md">Gezegen</h2>
+                </div>
+            </div>
+            
+            <!-- Content -->
+            <div class="p-6 overflow-y-auto">
+                <p id="planet-desc" class="text-gray-300 text-sm leading-relaxed mb-6 font-light">Açıklama...</p>
+                
+                <div id="planet-stats" class="grid grid-cols-2 gap-3">
+                    <!-- Stats injected via JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Sheet (Mobile) -->
+        <div id="mobile-info" class="absolute bottom-0 left-0 w-full glass-panel transform translate-y-[110%] transition-transform duration-500 ease-out pointer-events-auto md:hidden flex flex-col rounded-t-3xl rounded-b-none border-b-0 max-h-[80vh]">
+            <div class="w-12 h-1.5 bg-gray-600/50 rounded-full mx-auto mt-3 mb-1"></div>
+            <div class="p-5 overflow-y-auto">
+                <div class="flex justify-between items-start mb-4">
+                    <div>
+                        <span id="m-planet-type" class="text-[10px] font-bold text-blue-400 uppercase tracking-widest block mb-1">TÜR</span>
+                        <h2 id="m-planet-name" class="text-3xl font-bold text-white">Gezegen</h2>
+                    </div>
+                    <button id="m-close-btn" class="w-10 h-10 bg-gray-800/80 rounded-full flex items-center justify-center text-gray-300 active:bg-gray-700">
+                        <i class="fas fa-times text-lg"></i>
+                    </button>
+                </div>
+                <p id="m-planet-desc" class="text-gray-300 text-sm leading-relaxed mb-6 font-light">Açıklama...</p>
+                <div id="m-stats-container" class="grid grid-cols-2 gap-3">
+                    <!-- Stats injected via JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3D Canvas -->
+    <div id="canvas-container"></div>
+
+    <script>
+        // --- Texture Generation ---
+        function createNoiseTexture(width, height, type, baseColorHex) {
+            const canvas = document.createElement('canvas');
+            canvas.width = width; canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            const imgData = ctx.createImageData(width, height);
+            const simplex = new SimplexNoise();
+            const baseColor = new THREE.Color(baseColorHex);
+            
+            for (let x = 0; x < width; x++) {
+                for (let y = 0; y < height; y++) {
+                    const i = (x + y * width) * 4;
+                    const nx = Math.cos(x / width * 2 * Math.PI);
+                    const ny = Math.sin(x / width * 2 * Math.PI);
+                    const nz = y / height * 2 - 1; 
+                    let noiseVal = 0;
+                    
+                    if (type === 'gas') {
+                        noiseVal = simplex.noise2D(x * 0.02, y * 0.1) * 0.5 + 0.5;
+                        noiseVal += Math.sin(y * 0.1) * 0.2; // Bands
+                    } else if (type === 'rock') {
+                        noiseVal = simplex.noise3D(nx*2, ny*2, nz*2) * 0.5 + 0.5;
+                        noiseVal += simplex.noise3D(nx*10, ny*10, nz*10) * 0.1; // Craters
+                    } else if (type === 'sun') {
+                        noiseVal = simplex.noise3D(nx*6, ny*6, nz*6 + Math.random()) * 0.5 + 0.5;
+                    } else if (type === 'earth') {
+                        noiseVal = simplex.noise3D(nx*1.5, ny*1.5, nz*1.5);
+                    } else if (type === 'pluto') {
+                        noiseVal = simplex.noise3D(nx*3, ny*3, nz*3) * 0.5 + 0.5;
+                    }
+
+                    let r, g, b, a = 255;
+                    if (type === 'gas') {
+                        r = Math.min(255, baseColor.r * 255 * (0.8 + noiseVal * 0.4));
+                        g = Math.min(255, baseColor.g * 255 * (0.8 + noiseVal * 0.4));
+                        b = Math.min(255, baseColor.b * 255 * (0.8 + noiseVal * 0.4));
+                    } else if (type === 'rock' || type === 'pluto') {
+                        const shade = 0.5 + noiseVal * 0.5;
+                        r = baseColor.r * 255 * shade;
+                        g = baseColor.g * 255 * shade;
+                        b = baseColor.b * 255 * shade;
+                    } else if (type === 'sun') {
+                        r = 255; g = 50 + noiseVal * 200; b = 0;
+                    } else if (type === 'earth') {
+                        if (noiseVal > 0.1) { r=34+noiseVal*50; g=139+noiseVal*20; b=34; } 
+                        else { r=0; g=50; b=150+(noiseVal+1)*50; }
+                    }
+                    imgData.data[i] = r; imgData.data[i+1] = g; imgData.data[i+2] = b; imgData.data[i+3] = a;
+                }
+            }
+            ctx.putImageData(imgData, 0, 0);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createGalaxyTexture(colorHex) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            const grd = ctx.createRadialGradient(128, 128, 10, 128, 128, 120);
+            const col = new THREE.Color(colorHex);
+            grd.addColorStop(0, 'white');
+            grd.addColorStop(0.2, `rgba(${col.r*255},${col.g*255},${col.b*255},0.9)`);
+            grd.addColorStop(1, 'transparent');
+            ctx.fillStyle = grd; ctx.fillRect(0,0,256,256);
+            
+            // Spiral Arms
+            ctx.strokeStyle = `rgba(${col.r*255},${col.g*255},${col.b*255},0.5)`;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            for(let i=0; i<3; i++) {
+                const offset = (i * 2 * Math.PI) / 3;
+                for(let r=20; r<120; r+=2) {
+                    const angle = offset + r * 0.05;
+                    const x = 128 + Math.cos(angle) * r;
+                    const y = 128 + Math.sin(angle) * r;
+                    if(r===20) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+                }
+            }
+            ctx.stroke();
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // --- Data ---
+        const celestialData = [
+            { id: "sun", category: "planet", name: "Güneş", type: "Yıldız", color: 0xFFA500, radius: 15, realRadius: "696.340 km", distance: 0, temp: "5.500°C", orbitPeriod: "-", desc: "Yaşam kaynağımız. Sistemin %99.8'ini oluşturur.", textureType: "sun" },
+            { id: "mercury", category: "planet", name: "Merkür", type: "Karasal", color: 0xA5A5A5, radius: 2, realRadius: "2.439 km", distance: 35, speed: 0.02, temp: "167°C", orbitPeriod: "88 Gün", desc: "Güneş'e en yakın gezegen. Atmosferi yoktur.", textureType: "rock" },
+            { id: "venus", category: "planet", name: "Venüs", type: "Karasal", color: 0xE3BB76, radius: 3.5, realRadius: "6.051 km", distance: 50, speed: 0.015, temp: "464°C", orbitPeriod: "225 Gün", desc: "Sistemin en sıcak gezegeni.", textureType: "gas" },
+            { id: "earth", category: "planet", name: "Dünya", type: "Yaşam", color: 0x2233FF, radius: 3.6, realRadius: "6.371 km", distance: 70, speed: 0.01, temp: "15°C", orbitPeriod: "365 Gün", desc: "Evimiz. %71'i su ile kaplıdır.", textureType: "earth", hasClouds: true },
+            { id: "mars", category: "planet", name: "Mars", type: "Karasal", color: 0xD14009, radius: 2.5, realRadius: "3.389 km", distance: 90, speed: 0.008, temp: "-65°C", orbitPeriod: "687 Gün", desc: "Kızıl Gezegen. Olympus Mons'a ev sahipliği yapar.", textureType: "rock" },
+            { id: "jupiter", category: "planet", name: "Jüpiter", type: "Gaz Devi", color: 0xC99039, radius: 10, realRadius: "69.911 km", distance: 130, speed: 0.004, temp: "-110°C", orbitPeriod: "12 Yıl", desc: "Sistemin devi. Büyük Kırmızı Leke fırtınasıyla ünlüdür.", textureType: "gas" },
+            { id: "saturn", category: "planet", name: "Satürn", type: "Gaz Devi", color: 0xEAD6B8, radius: 8.5, realRadius: "58.232 km", distance: 170, speed: 0.003, temp: "-140°C", orbitPeriod: "29 Yıl", desc: "Muhteşem halkalarıyla bilinir.", hasRings: true, ringColor: 0xC0A080, ringInner: 11, ringOuter: 18, textureType: "gas" },
+            { id: "uranus", category: "planet", name: "Uranüs", type: "Buz Devi", color: 0x4FD0E7, radius: 6, realRadius: "25.362 km", distance: 210, speed: 0.002, temp: "-195°C", orbitPeriod: "84 Yıl", desc: "Yan yatmış gezegen.", textureType: "gas" },
+            { id: "neptune", category: "planet", name: "Neptün", type: "Buz Devi", color: 0x3E54E8, radius: 5.8, realRadius: "24.622 km", distance: 250, speed: 0.001, temp: "-200°C", orbitPeriod: "165 Yıl", desc: "En uzak ve en rüzgarlı gezegen.", textureType: "gas" },
+            { id: "pluto", category: "planet", name: "Plüton", type: "Cüce Gezegen", color: 0xDEB887, radius: 1.5, realRadius: "1.188 km", distance: 290, speed: 0.0008, temp: "-229°C", orbitPeriod: "248 Yıl", desc: "Kuiper kuşağındaki en büyük cüce gezegen. Kalp şeklinde bir buzulu vardır.", textureType: "pluto" }
+        ];
+
+        const galaxyData = [
+            { id: "blackhole", category: "special", name: "Gargantua", type: "Kara Delik", color: 0x000000, distance: 800, desc: "Olay ufku o kadar güçlüdür ki ışık bile kaçamaz. Çevresindeki madde ışık hızına yakın dönerek parlak bir disk (accretion disk) oluşturur.", pos: {x: -400, y: 100, z: -400}, scale: 30 },
+            { id: "andromeda", category: "galaxy", name: "Andromeda", type: "Sarmal", color: 0xC8A2C8, distance: 1200, desc: "Samanyolu'nun komşusu. 2.5 milyon ışık yılı uzaklıktadır.", pos: {x: 800, y: 300, z: -800}, scale: 100 },
+            { id: "sombrero", category: "galaxy", name: "Sombrero", type: "Merceksi", color: 0xFFDD88, distance: 1500, desc: "Meksika şapkasına benzeyen yapısıyla ünlüdür.", pos: {x: 200, y: 600, z: 900}, scale: 90 },
+            { id: "whirlpool", category: "galaxy", name: "Girdap (M51)", type: "Sarmal", color: 0x88CCFF, distance: 1800, desc: "Etkileşim halindeki görkemli sarmal galaksi.", pos: {x: -900, y: -200, z: 500}, scale: 110 }
+        ];
+
+        // --- Three.js Setup ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x020205, 0.0006);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 5000);
+        camera.position.set(0, 150, 350);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 20;
+        controls.maxDistance = 2000;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.2;
+
+        // --- Lights ---
+        const ambientLight = new THREE.AmbientLight(0x404040, 0.6); 
+        scene.add(ambientLight);
+        
+        const sunLight = new THREE.PointLight(0xffffff, 1.5, 1000);
+        scene.add(sunLight);
+
+        // --- Stars ---
+        function createStarField() {
+            const geom = new THREE.BufferGeometry();
+            const count = 8000;
+            const pos = new Float32Array(count*3);
+            const col = new Float32Array(count*3);
+            for(let i=0; i<count*3; i+=3) {
+                const r = 1000 + Math.random()*3000;
+                const theta = Math.random()*Math.PI*2;
+                const phi = Math.acos(2*Math.random()-1);
+                pos[i] = r*Math.sin(phi)*Math.cos(theta);
+                pos[i+1] = r*Math.sin(phi)*Math.sin(theta);
+                pos[i+2] = r*Math.cos(phi);
+                const color = new THREE.Color();
+                color.setHSL(Math.random(), 0.5, Math.random()*0.5 + 0.5);
+                col[i]=color.r; col[i+1]=color.g; col[i+2]=color.b;
+            }
+            geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geom.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            const mat = new THREE.PointsMaterial({size: 2, vertexColors: true, transparent: true, opacity: 0.8});
+            scene.add(new THREE.Points(geom, mat));
+        }
+        createStarField();
+
+        // --- Objects Creation ---
+        const interactables = [];
+        const animatables = [];
+
+        // Planets
+        celestialData.forEach(data => {
+            const grp = new THREE.Group();
+            
+            // Orbit
+            if(data.distance > 0) {
+                const orbitCurve = new THREE.EllipseCurve(0, 0, data.distance, data.distance, 0, 2*Math.PI, false, 0);
+                const pts = orbitCurve.getPoints(100); // Low res for perf
+                const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
+                const orbitMat = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.08});
+                const orbit = new THREE.LineLoop(orbitGeo, orbitMat);
+                orbit.rotation.x = Math.PI/2;
+                scene.add(orbit);
+            }
+
+            // Mesh
+            let tex = data.id==='sun' ? createNoiseTexture(512,256,'sun',data.color) : createNoiseTexture(512,256,data.textureType,data.color);
+            const geo = new THREE.SphereGeometry(data.radius, 64, 64);
+            let mat;
+            
+            if(data.id==='sun') {
+                mat = new THREE.MeshBasicMaterial({map: tex, color: 0xffffff});
+                const glow = new THREE.Mesh(new THREE.SphereGeometry(data.radius*1.4,32,32), new THREE.MeshBasicMaterial({color: 0xFF8800, transparent:true, opacity:0.15, side:THREE.BackSide}));
+                grp.add(glow);
+            } else {
+                mat = new THREE.MeshStandardMaterial({map: tex, roughness:0.7, metalness:0.1});
+            }
+            
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.userData = {...data, isInteractable: true};
+            grp.add(mesh);
+
+            // Clouds
+            if(data.hasClouds) {
+                const cGeo = new THREE.SphereGeometry(data.radius*1.01, 64, 64);
+                const cTex = createNoiseTexture(512,256,'clouds',0xffffff);
+                const cMat = new THREE.MeshStandardMaterial({map:cTex, transparent:true, opacity:0.6, side:THREE.DoubleSide});
+                const clouds = new THREE.Mesh(cGeo, cMat);
+                grp.add(clouds);
+                mesh.userData.clouds = clouds;
+            }
+
+            // Rings
+            if(data.hasRings) {
+                const rGeo = new THREE.RingGeometry(data.ringInner, data.ringOuter, 64);
+                const pos = rGeo.attributes.position;
+                const v3 = new THREE.Vector3();
+                for(let i=0; i<pos.count; i++){
+                    v3.fromBufferAttribute(pos, i);
+                    rGeo.attributes.uv.setXY(i, v3.length()<(data.ringInner+data.ringOuter)/2?0:1, 1);
+                }
+                const rCan = document.createElement('canvas'); rCan.width=128; rCan.height=1;
+                const ctx = rCan.getContext('2d');
+                const grd = ctx.createLinearGradient(0,0,128,0);
+                grd.addColorStop(0,'rgba(200,180,160,0)'); grd.addColorStop(0.5,'rgba(200,180,160,0.8)'); grd.addColorStop(1,'rgba(200,180,160,0)');
+                ctx.fillStyle=grd; ctx.fillRect(0,0,128,1);
+                const rMat = new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(rCan), side:THREE.DoubleSide, transparent:true, opacity:0.8});
+                const ring = new THREE.Mesh(rGeo, rMat);
+                ring.rotation.x = Math.PI/2; ring.rotation.y = Math.PI/10;
+                grp.add(ring);
+            }
+
+            scene.add(grp);
+            animatables.push({mesh:mesh, grp:grp, data:data, angle: Math.random()*Math.PI*2});
+            interactables.push(mesh);
+        });
+
+        // Galaxies & Black Hole
+        galaxyData.forEach(data => {
+            if(data.id === 'blackhole') {
+                // Black Hole Visuals
+                const bhGroup = new THREE.Group();
+                const sphere = new THREE.Mesh(new THREE.SphereGeometry(data.scale*0.3, 32, 32), new THREE.MeshBasicMaterial({color: 0x000000}));
+                
+                // Accretion Disk
+                const diskGeo = new THREE.RingGeometry(data.scale*0.5, data.scale*1.2, 64);
+                const diskMat = new THREE.MeshBasicMaterial({color: 0xFFaa00, side: THREE.DoubleSide, transparent: true, opacity: 0.8});
+                const disk = new THREE.Mesh(diskGeo, diskMat);
+                disk.rotation.x = Math.PI/2.2; // Tilted
+
+                // Glow
+                const glow = new THREE.Mesh(new THREE.SphereGeometry(data.scale*1.3, 32, 32), new THREE.MeshBasicMaterial({color: 0xFFA500, transparent: true, opacity: 0.1, side: THREE.BackSide}));
+
+                bhGroup.add(sphere); bhGroup.add(disk); bhGroup.add(glow);
+                bhGroup.position.set(data.pos.x, data.pos.y, data.pos.z);
+                
+                // Interaction wrapper
+                const hitMesh = new THREE.Mesh(new THREE.SphereGeometry(data.scale, 8, 8), new THREE.MeshBasicMaterial({visible:false}));
+                hitMesh.userData = {...data, isInteractable: true};
+                bhGroup.add(hitMesh);
+                
+                scene.add(bhGroup);
+                interactables.push(hitMesh);
+                animatables.push({isGalaxy:true, mesh: disk, grp: bhGroup});
+
+            } else {
+                const tex = createGalaxyTexture(data.color);
+                const mat = new THREE.SpriteMaterial({map:tex, transparent:true, opacity:0.9, blending: THREE.AdditiveBlending});
+                const sprite = new THREE.Sprite(mat);
+                sprite.scale.set(data.scale, data.scale, 1);
+                sprite.position.set(data.pos.x, data.pos.y, data.pos.z);
+                sprite.userData = {...data, isInteractable: true};
+                scene.add(sprite);
+                interactables.push(sprite);
+            }
+        });
+
+        // --- Navigation UI ---
+        const navContainer = document.getElementById('nav-buttons');
+        
+        function createNavBtn(obj) {
+            const btn = document.createElement('button');
+            let typeColor = obj.category === 'galaxy' ? 'border-purple-500 text-purple-200' : (obj.category === 'special' ? 'border-red-500 text-red-200' : 'border-blue-500 text-blue-200');
+            btn.className = `nav-btn px-4 py-2 min-w-[80px] rounded-lg border bg-black/40 backdrop-blur-md text-xs font-bold uppercase tracking-wider ${typeColor} hover:bg-white/10`;
+            btn.innerText = obj.name;
+            btn.onclick = (e) => { e.stopPropagation(); selectObject(obj.id); };
+            return btn;
+        }
+
+        celestialData.forEach(p => navContainer.appendChild(createNavBtn(p)));
+        galaxyData.forEach(g => navContainer.appendChild(createNavBtn(g)));
+
+        // --- Interaction Logic ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let targetPosition = null;
+
+        const infoPanel = document.getElementById('info-panel');
+        const mobileInfo = document.getElementById('mobile-info');
+
+        function createStats(data, containerId) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = '';
+            
+            const makeStat = (label, val) => {
+                return `<div class="bg-white/5 p-3 rounded-lg border border-white/10">
+                    <span class="text-[10px] uppercase text-gray-400 font-bold block mb-1">${label}</span>
+                    <span class="text-sm font-mono text-white">${val}</span>
+                </div>`;
+            };
+
+            if(data.category === 'planet') {
+                container.innerHTML += makeStat('Uzaklık', data.distance === 0 ? "Merkez" : data.distance + " AU");
+                container.innerHTML += makeStat('Çap', data.realRadius);
+                container.innerHTML += makeStat('Sıcaklık', data.temp);
+                container.innerHTML += makeStat('Yıl', data.orbitPeriod);
+            } else {
+                 container.innerHTML += makeStat('Uzaklık', "~" + data.distance + " I.Y");
+                 container.innerHTML += makeStat('Tür', data.type);
+            }
+        }
+
+        function updateUI(data) {
+            // Desktop
+            document.getElementById('planet-name').innerText = data.name;
+            document.getElementById('planet-type').innerText = data.type;
+            document.getElementById('planet-desc').innerText = data.desc;
+            createStats(data, 'planet-stats');
+            
+            // Header Color based on object
+            const header = document.getElementById('panel-header-bg');
+            const col = new THREE.Color(data.color);
+            header.style.background = `linear-gradient(135deg, rgba(${col.r*255},${col.g*255},${col.b*255},0.6), #000)`;
+
+            infoPanel.classList.remove('hidden', 'translate-x-[150%]');
+            infoPanel.classList.add('translate-x-0');
+
+            // Mobile
+            document.getElementById('m-planet-name').innerText = data.name;
+            document.getElementById('m-planet-type').innerText = data.type;
+            document.getElementById('m-planet-desc').innerText = data.desc;
+            createStats(data, 'm-stats-container');
+            
+            mobileInfo.classList.remove('translate-y-[110%]');
+        }
+
+        function closeUI(e) {
+            if(e) e.stopPropagation();
+            infoPanel.classList.add('translate-x-[150%]');
+            mobileInfo.classList.add('translate-y-[110%]');
+            controls.autoRotate = true; // Resume rotation
+            targetPosition = null; // Stop camera transition
+        }
+
+        // Attach close handlers strictly
+        document.getElementById('close-panel').addEventListener('click', closeUI);
+        document.getElementById('m-close-btn').addEventListener('click', closeUI);
+
+        function selectObject(id) {
+            let objData = celestialData.find(p => p.id === id) || galaxyData.find(g => g.id === id);
+            if(!objData) return;
+
+            updateUI(objData);
+            
+            // Camera Transition Target
+            let targetObj = animatables.find(a => (a.data && a.data.id === id) || (a.isGalaxy && a.grp.children[2]?.userData.id === id));
+            
+            // For galaxies, finding the position is easier from data
+            if(objData.category !== 'planet') {
+                targetPosition = new THREE.Vector3(objData.pos.x, objData.pos.y, objData.pos.z);
+            } else {
+                // For planets, we need dynamic position from loop, handled in animate
+                const p = animatables.find(a => a.data.id === id);
+                if(p) targetPosition = p.grp.position; 
+            }
+
+            controls.autoRotate = false; // Stop rotation to focus
+        }
+
+        window.addEventListener('pointerdown', (event) => {
+            // Check if clicking UI
+            if(event.target.closest('.glass-panel') || event.target.closest('button')) return;
+
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+            
+            const intersects = raycaster.intersectObjects(interactables);
+            if (intersects.length > 0) {
+                selectObject(intersects[0].object.userData.id);
+            } else {
+                closeUI();
+            }
+        });
+
+        // --- Animation Loop ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            
+            animatables.forEach(obj => {
+                if(obj.isGalaxy) {
+                    obj.mesh.rotation.z -= 0.002; // Black hole accretion disk
+                } else {
+                    obj.mesh.rotation.y += 0.002;
+                    if(obj.mesh.userData.clouds) obj.mesh.userData.clouds.rotation.y += 0.0025;
+                    
+                    if (obj.data.speed) {
+                        obj.angle += obj.data.speed * (delta * 15);
+                        obj.grp.position.x = Math.cos(obj.angle) * obj.data.distance;
+                        obj.grp.position.z = Math.sin(obj.angle) * obj.data.distance;
+                    }
+                    if(obj.data.id === 'sun') {
+                        obj.mesh.rotation.y -= 0.001;
+                    }
+                }
+            });
+
+            // Smooth Camera Focus
+            if(targetPosition) {
+                const idealOffset = targetPosition.clone().normalize().multiplyScalar(50).add(targetPosition);
+                // Simple ease towards target for lookAt
+                controls.target.lerp(targetPosition, 0.05);
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = () => {
+            setTimeout(() => {
+                document.getElementById('loading').style.opacity = '0';
+                setTimeout(() => document.getElementById('loading').style.display = 'none', 1000);
+            }, 1500);
+            animate();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+    </script>
+</body>
+</html>
